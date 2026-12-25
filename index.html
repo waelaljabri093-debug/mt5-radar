@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1020" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="MT5 Radar v2" />
+  <title>MT5 Radar v2</title>
+  <style>
+    :root {
+      --bg: #0b1020; --card: #121a30; --card-2: #18223f;
+      --text: #eef3ff; --muted: #95a4c7; --accent: #3b82f6;
+      --ok: #10b981; --sell: #ef4444; --warn: #f59e0b; --border: rgba(255,255,255,0.09);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at top, #152142, var(--bg) 55%);
+      color: var(--text); min-height: 100vh;
+      padding: env(safe-area-inset-top) 14px calc(24px + env(safe-area-inset-bottom));
+    }
+    .wrap { max-width: 960px; margin: 0 auto; }
+    header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin: 12px 0 14px; }
+    h1 { margin: 0; font-size: 1.35rem; }
+    .sub { color: var(--muted); font-size: 0.84rem; margin-top: 4px; }
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; }
+    button { border: 1px solid var(--border); background: var(--card-2); color: var(--text); padding: 11px 20px; border-radius: 10px; font-size: 0.95rem; cursor: pointer; font-weight: 700; }
+    .btn-start { background: var(--ok); color: #052010; border: none; }
+    .btn-stop { background: var(--sell); color: #fff; border: none; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .live-bar {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px 14px; margin-bottom: 14px; display: flex; flex-wrap: wrap;
+      gap: 10px; align-items: center; justify-content: space-between; font-size: 0.86rem;
+    }
+    .status-dot { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; }
+    .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--muted); }
+    .dot.on { background: var(--ok); box-shadow: 0 0 10px var(--ok); animation: pulse 1.2s infinite; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+    .card.buy { border-color: var(--ok); background: rgba(16,185,129,0.08); }
+    .card.sell { border-color: var(--sell); background: rgba(239,68,68,0.08); }
+    .top { display: flex; justify-content: space-between; align-items: center; }
+    .pair { font-weight: 800; font-size: 1rem; }
+    .spark { font-family: monospace; color: var(--accent); font-size: 1rem; letter-spacing: 1px; direction: ltr; }
+    .price { font-size: 1.35rem; font-weight: 800; margin: 6px 0; font-variant-numeric: tabular-nums; direction: ltr; text-align: right; }
+    .sig { font-size: 0.8rem; color: var(--muted); line-height: 1.5; direction: ltr; text-align: right; }
+    .sig.buy { color: #6ee7b7; font-weight: 700; }
+    .sig.sell { color: #fca5a5; font-weight: 700; }
+    .log-box { margin-top: 14px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
+    .log-title { font-weight: 700; font-size: 0.9rem; margin-bottom: 6px; }
+    .log-list { font-size: 0.8rem; color: var(--muted); max-height: 170px; overflow-y: auto; line-height: 1.7; font-family: monospace; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>MT5 Radar v2</h1>
+        <div class="sub">نفس استراتيجية radar_v2.py بالكامل (8 أزواج • فحص كل 30 ثانية)</div>
+      </div>
+      <div class="controls">
+        <button id="startBtn" class="btn-start">ابدأ</button>
+        <button id="stopBtn" class="btn-stop" disabled>توقف</button>
+      </div>
+    </header>
+
+    <div class="live-bar">
+      <span class="status-dot"><span class="dot" id="dot"></span><span id="stateText">متوقف</span></span>
+      <span id="scanCount">الفحوصات: 0</span>
+      <span id="lastTick">آخر فحص: —</span>
+      <span id="countdown">التالي خلال: —</span>
+    </div>
+
+    <div class="grid" id="cards"></div>
+
+    <div class="log-box">
+      <div class="log-title">سجل الخدمة المباشر</div>
+      <div class="log-list" id="logs">اضغط «ابدأ» باش يبدأ الرادار يخدم قدامك.</div>
+    </div>
+  </div>
+
+  <script>
+    const DISCORD_WEBHOOK_URL =
+      "https://discord.com/api/webhooks/1582349795933032448/qurFv0u0zzpGbD4wBozTlvK7TXqXdDDZu3L0sDmJPochkluP2qqAk0PKD0iWVyH2TVe5";
+    const BOT_DISPLAY_NAME = "MT5 Radar v2";
+    const CHECK_INTERVAL = 30;
+    const SPARK_CHARS = "▁▂▃▄▅▆▇█";
+
+    const PAIR_CONFIG = {
+      EURUSD: { decimals: 5, threshold: 0.00030, tp: 0.0030, sl: 0.0018 },
+      GBPUSD: { decimals: 5, threshold: 0.00035, tp: 0.0035, sl: 0.0020 },
+      USDCHF: { decimals: 5, threshold: 0.00030, tp: 0.0030, sl: 0.0018 },
+      USDJPY: { decimals: 3, threshold: 0.040,   tp: 0.350,  sl: 0.200 },
+      AUDUSD: { decimals: 5, threshold: 0.00025, tp: 0.0025, sl: 0.0015 },
+      NZDUSD: { decimals: 5, threshold: 0.00025, tp: 0.0025, sl: 0.0015 },
+      USDCAD: { decimals: 5, threshold: 0.00030, tp: 0.0030, sl: 0.0018 },
+      XAUUSD: { decimals: 2, threshold: 0.35,    tp: 4.00,   sl: 2.50 }
+    };
+
+    const priceHistory = {};
+    const lastSignal = {};
+    const activeTrade = {};
+    const cardState = {};
+    for (const pair of Object.keys(PAIR_CONFIG)) {
+      priceHistory[pair] = [];
+      lastSignal[pair] = "WAIT";
+      activeTrade[pair] = null;
+      cardState[pair] = { price: null, spark: "·", status: "بانتظار البدء", side: "" };
+    }
+
+    const startBtn = document.getElementById("startBtn");
+    const stopBtn = document.getElementById("stopBtn");
+    const dot = document.getElementById("dot");
+    const stateText = document.getElementById("stateText");
+    const scanCountEl = document.getElementById("scanCount");
+    const lastTickEl = document.getElementById("lastTick");
+    const countdownEl = document.getElementById("countdown");
+    const cardsEl = document.getElementById("cards");
+    const logsEl = document.getElementById("logs");
+
+    let running = false;
+    let scanTimer = null;
+    let cdTimer = null;
+    let secLeft = CHECK_INTERVAL;
+    let scans = 0;
+    let logs = [];
+
+    function pad(n) { return String(n).padStart(2, "0"); }
+    function nowDateTime() {
+      const d = new Date();
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    }
+    function nowTime() {
+      const d = new Date();
+      return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    }
+
+    function addLog(msg) {
+      logs.unshift(`[${nowTime()}] ${msg}`);
+      logs = logs.slice(0, 40);
+      logsEl.innerHTML = logs.map(l => `<div>${l}</div>`).join("");
+    }
+
+    function makeSparkline(values) {
+      if (values.length < 2) return "·";
+      const low = Math.min(...values);
+      const high = Math.max(...values);
+      if (high === low) return SPARK_CHARS[Math.floor(SPARK_CHARS.length / 2)].repeat(values.length);
+      return values.map(v => {
+        const idx = Math.floor(((v - low) / (high - low)) * (SPARK_CHARS.length - 1));
+        return SPARK_CHARS[idx];
+      }).join("");
+    }
+
+    async function postWebhook(payload) {
+      try {
+        const resp = await fetch(DISCORD_WEBHOOK_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        if (resp.status !== 200 && resp.status !== 204) {
+          addLog(`[!] Discord status: ${resp.status}`);
+        }
+      } catch (e) {
+        addLog(`[!] Discord error: ${e.message || e}`);
+      }
+    }
+
+    function sendStartupTest() {
+      postWebhook({
+        username: BOT_DISPLAY_NAME,
+        embeds: [{
+          title: "MT5 Radar v2 Connected",
+          description: "Live radar started for 8 pairs with entry and exit alerts.",
+          color: 0x3B82F6,
+          footer: { text: `${BOT_DISPLAY_NAME} • ${nowDateTime()}` }
+        }]
+      });
+    }
+
+    function sendEntryEmbed(pair, sig, label, entry, tp, sl, spark, d) {
+      const color = sig === "BUY" ? 0x10B981 : 0xEF4444;
+      postWebhook({
+        username: BOT_DISPLAY_NAME,
+        embeds: [{
+          title: `ENTRY ${label} — ${pair}`,
+          color,
+          fields: [
+            { name: "Entry Time", value: `\`${nowTime()}\``, inline: true },
+            { name: "Entry", value: `\`${entry.toFixed(d)}\``, inline: true },
+            { name: "TP / SL", value: `\`${tp.toFixed(d)}\` / \`${sl.toFixed(d)}\``, inline: true },
+            { name: "Path", value: `\`${spark}\``, inline: false }
+          ],
+          footer: { text: `${BOT_DISPLAY_NAME} • ${nowDateTime()}` }
+        }]
+      });
+    }
+
+    function sendExitEmbed(pair, trade, exitPrice, reason, d) {
+      const diff = trade.side === "BUY" ? (exitPrice - trade.entry) : (trade.entry - exitPrice);
+      const sign = diff >= 0 ? "+" : "";
+      postWebhook({
+        username: BOT_DISPLAY_NAME,
+        embeds: [{
+          title: `EXIT ${trade.side} — ${pair} (${reason})`,
+          color: 0xF59E0B,
+          fields: [
+            { name: "Entry Time", value: `\`${trade.entry_time}\``, inline: true },
+            { name: "Exit Time", value: `\`${nowTime()}\``, inline: true },
+            { name: "Delta", value: `\`${sign}${diff.toFixed(d)}\``, inline: true },
+            { name: "Entry -> Exit", value: `\`${trade.entry.toFixed(d)}\` -> \`${exitPrice.toFixed(d)}\``, inline: false }
+          ],
+          footer: { text: `${BOT_DISPLAY_NAME} • ${nowDateTime()}` }
+        }]
+      });
+    }
+
+    async function fetchPrice(pair) {
+      if (pair === "XAUUSD") {
+        const res = await fetch("https://api.gold-api.com/price/XAU");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        return parseFloat(data.price);
+      }
+      const base = pair.slice(0, 3);
+      const quote = pair.slice(3);
+      const res = await fetch(`https://api.frankfurter.app/latest?from=${base}&to=${quote}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const rate = data.rates && data.rates[quote];
+      return rate !== undefined ? parseFloat(rate) : null;
+    }
+
+    function evaluatePair(pair, price) {
+      const cfg = PAIR_CONFIG[pair];
+      const d = cfg.decimals;
+      const hist = priceHistory[pair];
+      hist.push(price);
+      if (hist.length > 10) hist.shift();
+
+      const spark = makeSparkline(hist);
+      const trade = activeTrade[pair];
+
+      if (trade !== null) {
+        const hitTp = trade.side === "BUY" ? (price >= trade.tp) : (price <= trade.tp);
+        const hitSl = trade.side === "BUY" ? (price <= trade.sl) : (price >= trade.sl);
+        if (hitTp || hitSl) {
+          const reason = hitTp ? "TP HIT" : "SL HIT";
+          sendExitEmbed(pair, trade, price, reason, d);
+          activeTrade[pair] = null;
+          lastSignal[pair] = "WAIT";
+          cardState[pair] = { price, spark, status: `EXIT (${reason})`, side: "" };
+          addLog(`${pair} | ${price.toFixed(d)} | EXIT (${reason})`);
+          return;
+        }
+      }
+
+      if (hist.length < 5) {
+        cardState[pair] = { price, spark, status: `Collecting (${hist.length}/5)`, side: "" };
+        return;
+      }
+
+      const fastMa = hist.slice(-3).reduce((a, b) => a + b, 0) / 3;
+      const slowMa = hist.reduce((a, b) => a + b, 0) / hist.length;
+      const diff = fastMa - slowMa;
+
+      let sig = "WAIT", label = "", tp = 0, sl = 0, statusTxt = "WAIT";
+      if (diff > cfg.threshold) {
+        sig = "BUY"; label = "BUY ▲";
+        tp = price + cfg.tp; sl = price - cfg.sl;
+        statusTxt = `${label} | TP: ${tp.toFixed(d)} | SL: ${sl.toFixed(d)}`;
+      } else if (diff < -cfg.threshold) {
+        sig = "SELL"; label = "SELL ▼";
+        tp = price - cfg.tp; sl = price + cfg.sl;
+        statusTxt = `${label} | TP: ${tp.toFixed(d)} | SL: ${sl.toFixed(d)}`;
+      } else {
+        if (activeTrade[pair] !== null) {
+          sendExitEmbed(pair, activeTrade[pair], price, "SIGNAL ENDED", d);
+          activeTrade[pair] = null;
+          addLog(`${pair} | EXIT (SIGNAL ENDED)`);
+        }
+        lastSignal[pair] = "WAIT";
+        cardState[pair] = { price, spark, status: "WAIT", side: "" };
+        return;
+      }
+
+      cardState[pair] = { price, spark, status: statusTxt, side: sig === "BUY" ? "buy" : "sell" };
+
+      if (activeTrade[pair] !== null && activeTrade[pair].side !== sig) {
+        sendExitEmbed(pair, activeTrade[pair], price, "REVERSED", d);
+        activeTrade[pair] = null;
+        addLog(`${pair} | EXIT (REVERSED)`);
+      }
+
+      if (activeTrade[pair] === null && lastSignal[pair] !== sig) {
+        activeTrade[pair] = { side: sig, entry: price, tp, sl, entry_time: nowTime() };
+        sendEntryEmbed(pair, sig, label, price, tp, sl, spark, d);
+        addLog(`${pair} | ENTRY ${label} @ ${price.toFixed(d)}`);
+      }
+
+      lastSignal[pair] = sig;
+    }
+
+    function renderCards() {
+      cardsEl.innerHTML = Object.keys(PAIR_CONFIG).map(pair => {
+        const d = PAIR_CONFIG[pair].decimals;
+        const st = cardState[pair];
+        const priceTxt = st.price !== null ? st.price.toFixed(d) : "—";
+        return `
+          <div class="card ${st.side}">
+            <div class="top">
+              <span class="pair">${pair}</span>
+              <span class="spark">${st.spark}</span>
+            </div>
+            <div class="price">${priceTxt}</div>
+            <div class="sig ${st.side}">${st.status}</div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    async function runScan() {
+      if (!running) return;
+      scans++;
+      scanCountEl.textContent = `الفحوصات: ${scans}`;
+      for (const pair of Object.keys(PAIR_CONFIG)) {
+        if (!running) return;
+        try {
+          const price = await fetchPrice(pair);
+          if (price !== null && !Number.isNaN(price)) {
+            evaluatePair(pair, price);
+          } else {
+            addLog(`${pair} | No valid price`);
+          }
+        } catch (e) {
+          addLog(`${pair} | Fetch error`);
+        }
+      }
+      renderCards();
+      lastTickEl.textContent = `آخر فحص: ${nowTime()}`;
+      addLog(`فحص #${scans} اكتمل (8 أزواج)`);
+      secLeft = CHECK_INTERVAL;
+    }
+
+    function startApp() {
+      if (running) return;
+      running = true;
+      startBtn.disabled = true;
+      stopBtn.disabled = false;
+      dot.classList.add("on");
+      stateText.textContent = "يخدم الآن";
+      addLog("MT5 Radar v2 Connected — جاري التشغيل المباشر");
+      sendStartupTest();
+      runScan();
+      scanTimer = setInterval(runScan, CHECK_INTERVAL * 1000);
+      cdTimer = setInterval(() => {
+        if (!running) return;
+        secLeft = Math.max(0, secLeft - 1);
+        countdownEl.textContent = `التالي خلال: ${secLeft} ث`;
+      }, 1000);
+    }
+
+    function stopApp() {
+      if (!running) return;
+      running = false;
+      clearInterval(scanTimer);
+      clearInterval(cdTimer);
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+      dot.classList.remove("on");
+      stateText.textContent = "متوقف";
+      countdownEl.textContent = "التالي خلال: —";
+      addLog("تم إيقاف الرادار");
+    }
+
+    startBtn.addEventListener("click", startApp);
+    stopBtn.addEventListener("click", stopApp);
+    renderCards();
+  </script>
+</body>
+</html>
